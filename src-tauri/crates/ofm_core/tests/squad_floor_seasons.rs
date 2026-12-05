@@ -51,6 +51,13 @@ fn seeded_world(seed: u64) -> Game {
         "England".to_string(),
     );
     manager.hire(world.teams[0].id.clone());
+    manager
+        .career_history
+        .push(domain::manager::ManagerCareerEntry::open(
+            world.teams[0].id.clone(),
+            world.teams[0].name.clone(),
+            start.format("%Y-%m-%d").to_string(),
+        ));
     let team_ids: Vec<String> = world.teams.iter().map(|team| team.id.clone()).collect();
     let mut game = Game::new(
         GameClock::new(start),
@@ -75,11 +82,22 @@ fn seeded_world(seed: u64) -> Game {
     game
 }
 
+/// The clubs nobody plays: the user's manager never renews a contract or signs anyone here, so
+/// the club he has managed, sacked or not, is not one the squad-management proof is about. Before
+/// the board's finance pressure was capped (#1523) he was sacked early and an AI manager took the
+/// club over; he now stays in post for years, and his squad's contracts run out while he does.
 fn ai_clubs(game: &Game) -> Vec<String> {
     game.teams
         .iter()
         .map(|team| team.id.clone())
         .filter(|id| Some(id) != game.manager.team_id.as_ref())
+        .filter(|id| {
+            !game
+                .manager
+                .career_history
+                .iter()
+                .any(|entry| &entry.team_id == id)
+        })
         .collect()
 }
 

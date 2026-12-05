@@ -1865,14 +1865,18 @@ fn a_loan_to_buy_creates_a_new_contract_with_the_buyers_terms() {
         Some("2029-06-30"),
         "30 June in the third year after purchase"
     );
-    assert!(
-        record.weekly_wage > 520_000,
-        "the buyer's standard wage, not the parent's 520,000 carried across: {}",
-        record.weekly_wage
+    assert_ne!(
+        record.weekly_wage, 520_000,
+        "the buyer's standard wage, not the parent's 520,000 carried across"
     );
     assert_eq!(player.contract_end(), Some("2029-06-30"));
 }
 
+/// Given a loan-to-buy player worth 20,000,000 (about 100,000 a week as the buyer's wage) who
+///       earns only 4,000 from his parent, and a budget with room for a share of the wage he would
+///       be bought on but not for the whole of it
+/// When the buy option is exercised
+/// Then the board refuses: the purchase is judged at the whole wage, not the loan share
 #[test]
 fn a_loan_to_buy_is_judged_at_the_whole_wage_not_the_loan_share() {
     let mut player = make_player("player-buy-over-policy");
@@ -1880,8 +1884,10 @@ fn a_loan_to_buy_is_judged_at_the_whole_wage_not_the_loan_share() {
     player.ovr = 62;
     player.potential = 74;
     player.stats.appearances = 0;
-    player.stage_wage(520_000);
-    let mut game = make_game_with_player(player, vec![], 5_000_000, 2_000_000);
+    // The buyer's wage is priced from his value, not carried over from the parent's deal.
+    player.stage_wage(4_000);
+    player.market_value = 20_000_000;
+    let mut game = make_game_with_player(player, vec![], 50_000_000, 30_000_000);
     attach_transfer_log_league(&mut game);
     give_depth(&mut game, "team-1");
     make_loan_offer(
@@ -1889,15 +1895,14 @@ fn a_loan_to_buy_is_judged_at_the_whole_wage_not_the_loan_share() {
         "player-buy-over-policy",
         "2027-01-01",
         40,
-        Some(1_250_000),
+        Some(25_000_000),
     )
     .expect("the loan fits the budget it was agreed under");
-    // On loan he costs the borrower 40% of his wage (about 208,000 a week). A budget of
-    // 300,000 lets the board pay a share of the wage he would be bought on (40% of about
-    // 570,000) but not the whole of it, so only a verdict that counts the whole wage
-    // refuses.
-    assert!(calc_wages(&game, "team-1") < 300_000);
-    game.teams[0].wage_budget = 300_000;
+    // The room is measured on the bill the club has: 50,000 a week more than it pays now. A share
+    // (40%) of the wage he would be bought on fits; the whole of it does not, so only a verdict
+    // that counts the whole wage refuses.
+    let bill = calc_wages(&game, "team-1");
+    game.teams[0].wage_budget = bill + 50_000;
 
     let refused = exercise_loan_buy_option(&mut game, "player-buy-over-policy")
         .expect_err("the whole wage is over the board's policy");
@@ -1912,7 +1917,7 @@ fn a_loan_to_buy_is_judged_at_the_whole_wage_not_the_loan_share() {
         .find(|p| p.id == "player-buy-over-policy")
         .unwrap();
     assert!(target.active_loan.is_some(), "he is still on loan");
-    assert_eq!(game.teams[0].finance, 5_000_000, "no fee was paid");
+    assert_eq!(game.teams[0].finance, 50_000_000, "no fee was paid");
 }
 
 /// The owner's answer to a loan bid at full wage with a buy option of `fee`, for a loan-listed
