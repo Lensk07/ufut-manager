@@ -7,8 +7,8 @@ use crate::game::Game;
 use domain::team::Team;
 
 const WAGE_SOFT_CAP_PCT: i64 = 110;
-const LEGACY_OVER_BUDGET_GRACE_PCT: i64 = 3;
-const LEGACY_OVER_BUDGET_GRACE_MIN: i64 = 25_000;
+const OVER_BUDGET_ALLOWANCE_PCT: i64 = 3;
+const OVER_BUDGET_ALLOWANCE_MIN: i64 = 25_000;
 const ERR_PLAYER_HAS_NO_TEAM: &str = "be.error.contracts.playerHasNoTeam";
 
 fn backend_error_with_param(key: &str, param_name: &str, param_value: i64) -> String {
@@ -86,12 +86,16 @@ pub fn wage_policy_allows_projection(team: &Team, current_bill: i64, projected_b
         return true;
     }
 
-    let legacy_grace = std::cmp::max(
-        (team.wage_budget * LEGACY_OVER_BUDGET_GRACE_PCT) / 100,
-        LEGACY_OVER_BUDGET_GRACE_MIN,
+    // One allowance in total, above the budget: a club over it may keep growing its bill only
+    // until the bill reaches budget + allowance. The allowance used to be added to the current
+    // bill on every decision, so a club far over budget could renew its way up for ever, and
+    // AI wage bills ran at 1.2-2x their budgets from the second season (#1535).
+    let over_budget_allowance = std::cmp::max(
+        (team.wage_budget * OVER_BUDGET_ALLOWANCE_PCT) / 100,
+        OVER_BUDGET_ALLOWANCE_MIN,
     );
 
-    projected_bill <= current_bill + legacy_grace
+    projected_bill <= team.wage_budget + over_budget_allowance
 }
 
 pub fn renewal_wage_policy_allows(
@@ -345,5 +349,41 @@ mod tests {
             hire_wage_policy_error_message(&team),
             "be.error.contracts.boardHireWagePolicy?budget=10000"
         );
+    }
+    /// Given a club whose wage bill is 150% of its 1,000,000 budget
+    /// When a renewal that adds 5,000 a week is judged
+    /// Then the board refuses it: the over-budget allowance is one total above the budget, and a
+    ///      club far past it has none left, however small each renewal is (#1535)
+    #[test]
+    fn a_club_far_over_budget_cannot_grow_its_bill_by_small_renewals() {
+        let team = team_with_budget(1_000_000);
+
+        assert!(!wage_policy_allows_projection(&team, 1_500_000, 1_505_000));
+    }
+
+    /// Given a club 2% over its 1,000,000 budget, with an allowance of 30,000 above the budget
+    /// When renewals that take the bill to 1,025,000 and to 1,035,000 are judged
+    /// Then the first is allowed and the second refused: the total, not each step, is what counts
+    #[test]
+    fn a_club_just_over_budget_may_grow_its_bill_only_up_to_the_allowance() {
+        let team = team_with_budget(1_000_000);
+
+        assert_eq!(
+            [
+                wage_policy_allows_projection(&team, 1_020_000, 1_025_000),
+                wage_policy_allows_projection(&team, 1_020_000, 1_035_000),
+            ],
+            [true, false]
+        );
+    }
+
+    /// Given a club far over its budget
+    /// When a renewal that cuts the bill is judged
+    /// Then the board allows it: renewals that bring the bill down are always welcome
+    #[test]
+    fn a_club_far_over_budget_may_always_cut_its_bill() {
+        let team = team_with_budget(1_000_000);
+
+        assert!(wage_policy_allows_projection(&team, 1_500_000, 1_490_000));
     }
 }

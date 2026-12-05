@@ -65,8 +65,19 @@ pub(crate) fn backend_text_with_param(key: &str, param_name: &str, param_value: 
     message
 }
 
+/// What the player is worth a week at his market value today, the wage a world is generated
+/// with. A renewal asks from this, not from his current wage, so the ask follows his value both
+/// ways: starting from the current wage and never falling is what ran AI wage bills at 1.2-2x
+/// their budgets from the second season (#1535).
+pub(crate) fn worth_weekly_wage(player: &Player) -> u32 {
+    (player.market_value / MARKET_VALUE_TO_WAGE_RATIO)
+        .max(MINIMUM_DEFAULT_WAGE)
+        .min(u64::from(u32::MAX)) as u32
+}
+
 pub(crate) fn expected_wage(player: &Player, team: &Team, current_date: NaiveDate) -> u32 {
-    let mut wage = reference_player_wage(player) as f32;
+    let worth = worth_weekly_wage(player);
+    let mut wage = worth as f32;
     let age = domain::age::age_on_or_unknown(current_date, &player.date_of_birth);
     let remaining_days = remaining_contract_days(player, current_date);
 
@@ -93,7 +104,7 @@ pub(crate) fn expected_wage(player: &Player, team: &Team, current_date: NaiveDat
     }
 
     let rounded = round_up_to_nearest_thousand(wage.ceil() as u32);
-    rounded.max(reference_player_wage(player))
+    rounded.max(worth)
 }
 
 pub(crate) fn reference_player_wage(player: &Player) -> u32 {
@@ -249,31 +260,56 @@ mod tests {
         NaiveDate::from_ymd_opt(2026, 8, 1).unwrap()
     }
 
-    /// Given a player just 32 on 100,000 a week, valued 400,000, content, 100 days from the end of
-    ///       his contract at a club of some standing
+    /// Given a player just 32 valued 3,000,000, content, 100 days from the end of his contract at
+    ///       a club of some standing, whatever he earns now (100,000 a week here)
     /// When his expected wage is worked out
-    /// Then it is 105,000: from 32 his age takes 5% off the tenth his expiring contract adds
+    /// Then it is 19,000: from his value (15,000 a week), 18% for importance, 10% for the expiring
+    ///      contract, 5% off for his age, up to the next thousand
     #[test]
     fn a_player_of_thirty_two_or_more_expects_five_percent_less() {
-        let veteran = on_the_books("1994-01-01", 100_000, 400_000);
+        let veteran = on_the_books("1994-01-01", 100_000, 3_000_000);
 
         assert_eq!(
             expected_wage(&veteran, &club_of_standing(), first_of_august()),
-            105_000
+            19_000
         );
     }
 
     /// Given a 31-year-old on the same terms, a year short of the veteran discount
     /// When his expected wage is worked out
-    /// Then it is 110,000: between 28 and 31 age neither adds nor takes anything
+    /// Then it is 20,000: between 28 and 31 age neither adds nor takes anything
     #[test]
     fn a_player_in_his_prime_expects_no_age_adjustment() {
-        let prime = on_the_books("1995-01-01", 100_000, 400_000);
+        let prime = on_the_books("1995-01-01", 100_000, 3_000_000);
 
         assert_eq!(
             expected_wage(&prime, &club_of_standing(), first_of_august()),
-            110_000
+            20_000
         );
+    }
+
+    /// Given a player earning 100,000 a week whose market value (400,000) is worth 2,000 a week
+    /// When his expected wage is worked out
+    /// Then it is far below what he earns: a renewal re-bases on his value and can fall (#1535)
+    #[test]
+    fn a_player_paid_far_above_his_worth_expects_less_than_he_earns() {
+        let overpaid = on_the_books("1997-01-01", 100_000, 400_000);
+
+        let ask = expected_wage(&overpaid, &club_of_standing(), first_of_august());
+
+        assert!(ask <= 5_000, "asked {ask} against 100,000 earned");
+    }
+
+    /// Given a star worth 3,000,000 (15,000 a week) still on 1,000 a week
+    /// When his expected wage is worked out
+    /// Then he asks for what his value is worth, not for his old wage plus a premium
+    #[test]
+    fn a_player_paid_far_below_his_worth_expects_what_he_is_worth() {
+        let underpaid = on_the_books("1997-01-01", 1_000, 3_000_000);
+
+        let ask = expected_wage(&underpaid, &club_of_standing(), first_of_august());
+
+        assert!(ask >= 15_000, "asked only {ask}");
     }
 
     /// Given squad players valued 400,000, 150,000 and 150,001

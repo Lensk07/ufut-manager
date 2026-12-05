@@ -1023,17 +1023,7 @@ pub(super) fn generate_random_player_from_def(
 
     let approx_ovr = ovr_from_attributes(&attributes, &position).round() as u32;
 
-    let age_factor = if age <= 23 {
-        1.5
-    } else if age <= 28 {
-        1.2
-    } else if age <= 32 {
-        0.8
-    } else {
-        0.4
-    };
-    let base_value = (approx_ovr as f64).powi(2) * 500.0;
-    let market_value = (base_value * age_factor) as u64;
+    let market_value = crate::valuation::market_value_for(approx_ovr, age as i32);
     let wage = (market_value / 200).max(crate::contracts::MINIMUM_DEFAULT_WAGE) as u32;
     let contract_years = if age <= 21 {
         rng.random_range(3..6)
