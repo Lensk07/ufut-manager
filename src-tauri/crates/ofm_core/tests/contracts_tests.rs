@@ -51,6 +51,12 @@ fn default_attrs() -> PlayerAttributes {
     }
 }
 
+/// The market value at which player-1 (26, content, a hundred days from the end of his contract,
+/// on 12,000) asks for 14,000 a week: 2,034,000 is worth 10,170 a week, and the importance, age
+/// and expiring-contract adjustments take it to 14,000. A renewal asks from his value, not from
+/// his wage (#1535), so the tests of how he answers a 13,000 or a 14,000 offer give him this one.
+const ASKS_FOURTEEN_THOUSAND_VALUE: u64 = 2_034_000;
+
 fn make_player() -> Player {
     let mut player = Player::new(
         "player-1".to_string(),
@@ -591,6 +597,7 @@ fn insulting_offer_blocks_further_renewal_talks_temporarily() {
 #[test]
 fn counter_offer_returns_understandable_feedback() {
     let mut game = make_game();
+    game.players[0].market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
 
     let outcome = propose_renewal(
         &mut game,
@@ -841,9 +848,9 @@ fn free_agent_offer_rejects_contracts_longer_than_five_years() {
 /// Given a 26-year-old free agent valued at 1,210,000, content (morale 75), with no contract left,
 ///       and a manager at a club of reputation 50
 /// When the manager opens contract talks with him
-/// Then the opening offer is the wage he expects from that club: his 7,000 reference wage raised
-///      for his age, his value and his having no contract (7,000 x 1.05 x 1.10 x 1.10, rounded
-///      up to 9,000), for the three years a player his age expects
+/// Then the opening offer is the wage he expects from that club: what his value is worth a week
+///      (6,050) raised for his age, his value and his having no contract (6,050 x 1.05 x 1.10 x
+///      1.10, rounded up to 8,000), for the three years a player his age expects
 #[test]
 fn a_free_agents_opening_offer_is_the_wage_he_expects_from_the_managers_club() {
     let mut game = make_free_agent_game();
@@ -854,7 +861,7 @@ fn a_free_agents_opening_offer_is_the_wage_he_expects_from_the_managers_club() {
     assert_eq!(
         offer,
         RenewalOffer {
-            weekly_wage: 9_000,
+            weekly_wage: 8_000,
             contract_years: 3,
         }
     );
@@ -1007,10 +1014,12 @@ fn low_morale_player_becomes_harder_to_renew_than_content_player() {
     let team = make_team();
 
     let mut content_player = make_player();
+    content_player.market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
     content_player.stage_contract_end(Some("2028-08-01".to_string()));
     content_player.morale = 85;
 
     let mut unhappy_player = make_player();
+    unhappy_player.market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
     unhappy_player.stage_contract_end(Some("2028-08-01".to_string()));
     unhappy_player.morale = 35;
 
@@ -1041,9 +1050,11 @@ fn shorter_remaining_term_increases_renewal_demands() {
     let team = make_team();
 
     let mut secure_player = make_player();
+    secure_player.market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
     secure_player.stage_contract_end(Some("2028-08-01".to_string()));
 
     let mut expiring_player = make_player();
+    expiring_player.market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
     expiring_player.stage_contract_end(Some("2026-10-01".to_string()));
 
     let offer = RenewalOffer {
@@ -1064,6 +1075,7 @@ fn shorter_remaining_term_increases_renewal_demands() {
 #[test]
 fn low_manager_trust_player_can_refuse_manual_renewal_even_at_fair_terms() {
     let mut game = make_game();
+    game.players[0].market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
     game.players[0].morale_core.manager_trust = 18;
 
     let outcome = propose_renewal(
@@ -1153,6 +1165,7 @@ fn stale_manual_renewal_talks_cool_off_and_restart_from_round_one() {
 #[test]
 fn assistant_can_complete_routine_delegate_renewal_even_when_manager_trust_is_low() {
     let mut game = make_game();
+    game.players[0].market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
     game.staff.push(make_assistant_manager());
     game.players[0].morale_core.manager_trust = 24;
     game.players[0].morale = 74;
@@ -2102,6 +2115,7 @@ fn delegation_needs_the_clubs_own_assistant_manager() {
 #[test]
 fn a_renewal_beyond_the_assistants_limits_is_reported_as_stalled() {
     let mut game = make_game();
+    game.players[0].market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
     game.staff.push(make_assistant_manager());
 
     let report = delegate(&mut game, only_player_1(), 0).expect("a report");
@@ -2126,6 +2140,7 @@ fn a_renewal_beyond_the_assistants_limits_is_reported_as_stalled() {
 #[test]
 fn a_renewal_the_board_will_not_fund_is_stalled_by_the_wage_policy() {
     let mut game = make_game();
+    game.players[0].market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
     game.staff.push(make_assistant_manager());
     give_squad_depth(&mut game);
     game.teams[0].wage_budget = 12_000;

@@ -1,3 +1,4 @@
+mod board_pressure;
 pub mod cash_flow;
 mod envelopes;
 pub mod gate;
@@ -455,24 +456,22 @@ fn weekly_finance_satisfaction_penalty(snapshot: &TeamFinanceSnapshot) -> u8 {
     }
 }
 
-fn apply_weekly_finance_satisfaction_pressure(game: &mut Game) {
-    let Some(user_team_id) = game.manager.team_id.clone() else {
-        return;
-    };
+/// What the board takes this week for the club's finances, once the new-manager grace and the
+/// season's cap have had their say: the severity it reports, and the satisfaction it docks.
+fn board_pressure_this_week(game: &Game) -> Option<(FinanceHealthLevel, u8)> {
+    let user_team_id = game.manager.team_id.as_ref()?;
+    let snapshot = team_finance_snapshot(game, user_team_id)?;
+    let penalty =
+        board_pressure::allowed_penalty(game, weekly_finance_satisfaction_penalty(&snapshot));
+    (penalty > 0).then_some((snapshot.overall_status, penalty))
+}
 
-    let Some(snapshot) = team_finance_snapshot(game, &user_team_id) else {
-        return;
-    };
-
-    let penalty = weekly_finance_satisfaction_penalty(&snapshot);
-    if penalty == 0 {
-        return;
-    }
-
+fn apply_weekly_finance_satisfaction_pressure(game: &mut Game, penalty: u8) {
     game.manager.satisfaction = game.manager.satisfaction.saturating_sub(penalty);
 }
 
 fn finance_board_pressure_message(
+    id: String,
     today: &str,
     severity: FinanceHealthLevel,
     penalty: u8,
@@ -490,7 +489,7 @@ fn finance_board_pressure_message(
     };
 
     InboxMessage::new(
-        format!("finance_board_pressure_{}", today),
+        id,
         String::new(),
         String::new(),
         String::new(),
@@ -1188,19 +1187,26 @@ pub fn process_weekly_finances(game: &mut Game) {
     gate::settle_gate_income(game, post_date);
 
     // --- Financial health warnings for user's team ---
-    generate_financial_warnings(game, &today);
-    if game
-        .manager
-        .team_id
-        .as_ref()
-        .is_some_and(|id| posted_clubs.contains(id))
+    // Decided once, before the message goes into the ledger the season's allowance is counted from.
+    let pressure = board_pressure_this_week(game);
+    generate_financial_warnings(game, &today, pressure);
+    if let Some((_, penalty)) = pressure
+        && game
+            .manager
+            .team_id
+            .as_ref()
+            .is_some_and(|id| posted_clubs.contains(id))
     {
-        apply_weekly_finance_satisfaction_pressure(game);
+        apply_weekly_finance_satisfaction_pressure(game, penalty);
     }
 }
 
 /// Generate inbox messages warning about financial issues.
-fn generate_financial_warnings(game: &mut Game, today: &str) {
+fn generate_financial_warnings(
+    game: &mut Game,
+    today: &str,
+    pressure: Option<(FinanceHealthLevel, u8)>,
+) {
     let user_team_id = match &game.manager.team_id {
         Some(id) => id.clone(),
         None => return,
@@ -1336,14 +1342,11 @@ fn generate_financial_warnings(game: &mut Game, today: &str) {
         }
     }
 
-    let penalty = weekly_finance_satisfaction_penalty(&snapshot);
-    if penalty > 0 {
-        let msg_id = format!("finance_board_pressure_{}", today);
+    if let Some((severity, penalty)) = pressure {
+        let msg_id = board_pressure::ledger_id(penalty, today);
         if !existing_ids.contains(&msg_id) {
             new_messages.push(finance_board_pressure_message(
-                today,
-                snapshot.overall_status,
-                penalty,
+                msg_id, today, severity, penalty,
             ));
         }
     }

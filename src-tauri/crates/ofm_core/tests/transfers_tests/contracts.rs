@@ -35,7 +35,7 @@ fn a_permanent_transfer_creates_a_new_contract_with_the_buyers_terms() {
         "a 26-year-old's standard contract ends on 30 June in the third year after the move"
     );
     assert!(
-        record.weekly_wage > 7_777 && record.weekly_wage.is_multiple_of(1_000),
+        record.weekly_wage != 7_777 && record.weekly_wage.is_multiple_of(1_000),
         "the wage is the buyer's standard wage, not the seller's 7,777: {}",
         record.weekly_wage
     );

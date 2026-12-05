@@ -87,6 +87,7 @@ fn a_first_round_renewal_acceptance_has_the_plain_accepted_headline() {
 #[test]
 fn a_renewal_agreed_in_the_second_round_of_the_day_has_the_late_acceptance_headline() {
     let mut game = make_game();
+    game.players[0].market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
     let first = propose_renewal(&mut game, "player-1", offer(13_000, 3)).expect("first offer");
     assert!(matches!(first.decision, RenewalDecision::CounterOffer));
 
@@ -105,6 +106,7 @@ fn a_renewal_agreed_in_the_second_round_of_the_day_has_the_late_acceptance_headl
 #[test]
 fn a_first_round_counter_offer_below_tension_seventy_is_firm() {
     let mut game = make_game();
+    game.players[0].market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
 
     let outcome = propose_renewal(&mut game, "player-1", offer(13_000, 3)).expect("an answer");
 
@@ -121,6 +123,7 @@ fn a_first_round_counter_offer_below_tension_seventy_is_firm() {
 #[test]
 fn a_renewal_refused_over_the_relationship_reads_as_tense() {
     let mut game = make_game();
+    game.players[0].market_value = ASKS_FOURTEEN_THOUSAND_VALUE;
     game.players[0].morale_core.manager_trust = 28;
 
     let outcome = propose_renewal(&mut game, "player-1", offer(14_000, 3)).expect("an answer");

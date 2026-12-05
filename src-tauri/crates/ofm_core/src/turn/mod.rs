@@ -180,6 +180,11 @@ fn process_day_common(game: &mut Game, today: &str) {
     crate::ai_contracts::apply_ai_contract_decisions(game, weekday_num);
     crate::contracts::process_contract_expiries(game);
 
+    // Prices follow development and birthdays; before the finances, which read them.
+    if weekday_num == 0 {
+        crate::valuation::refresh_market_values(game);
+    }
+
     // Weekly financial processing (wages, matchday income, warnings)
     crate::finances::process_weekly_finances(game);
 

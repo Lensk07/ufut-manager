@@ -264,11 +264,15 @@ struct LoadRepairs {
 /// - the cash journal: `backfill_opening_balances` gives every club the opening balance post a
 ///   journal that was never posted to does not have yet (the live game writes it with a club's
 ///   first post);
+/// - short squads: `repair_squads_on_load` brings a club that ended a season below the squad
+///   floor up to it and tells the player's club, which the live game had not yet done;
 /// - stranded fixtures, as in [`LoadRepairs`]. The calendar
 ///   repair is measured on a separate clone: the actual round trip must detect any load-time move.
 fn settled_as_a_load_settles_it(game: &Game) -> (Game, LoadRepairs) {
     let mut settled = game.clone();
     ofm_core::finances::backfill_opening_balances(&mut settled);
+    // Before the stranded fixtures, as in the load: those are scored from the squads.
+    ofm_core::squad_floor::repair_squads_on_load(&mut settled);
     let stranded = ofm_core::catchup::repair_stranded_fixtures(&mut settled);
     let fixture_ids = |game: &Game| -> HashSet<String> {
         game.competitions
