@@ -108,6 +108,8 @@
 }
 
 @custom-variant dark (&:where(.dark, .dark *));
+/* A phone held sideways: shorter than ~520px. Keep in step with PHONE_MEDIA_QUERY in lib/uiScale.ts. */
+@custom-variant phone (@media (max-height: 520px) and (orientation: landscape));
 
 @theme {
   /* Typography — CJK fallbacks (PingFang SC/Microsoft YaHei/Noto Sans CJK SC) kick in on Chinese characters via the font-family fallback chain */
@@ -489,5 +491,47 @@ input[type="number"] {
 @media (prefers-reduced-motion: reduce) {
   .ufut-gold-move {
     animation: none;
+  }
+}
+
+/* ---- Celular deitado (tema UFUT mobile) ---- */
+html {
+  overscroll-behavior: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* The notch and the gesture bar: keep the screens out from under them. */
+body {
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+/* Phone browsers move the viewport as the address bar slides: dvh follows it, vh does not. */
+@supports (height: 100dvh) {
+  .h-screen {
+    height: 100dvh;
+  }
+
+  .min-h-screen {
+    min-height: 100dvh;
+  }
+}
+
+@media (max-height: 520px) and (orientation: landscape) {
+  /* A dialog taller than the window scrolls instead of being cut off. */
+  [role="dialog"] {
+    max-height: 100dvh;
+    overflow-y: auto;
+  }
+
+  /* A finger needs a bigger target than a pointer; only controls that sit alone, not table cells. */
+  button:not(table button, [role="row"] button, [role="tab"]),
+  [role="switch"] {
+    min-height: 2.25rem;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 0;
   }
 }

@@ -4,7 +4,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { useSettingsStore } from "./store/settingsStore";
 import i18n, { changeAppLanguage } from "./i18n";
 import { formatAppVersion } from "./lib/appVersion";
-import { rootFontSizeFor } from "./lib/uiScale";
+import { PHONE_MEDIA_QUERY, rootFontSizeFor, rootFontSizeOnPhone } from "./lib/uiScale";
 import "./App.css";
 
 const MainMenu = lazy(() => import("./pages/MainMenu"));
@@ -45,9 +45,23 @@ function App() {
     })();
   }, []);
 
+  // A phone held sideways is ~390px tall: the root takes the compact density and a smaller font,
+  // and follows the window when it is turned (the `phone` variant in App.css reads the same query).
   useEffect(() => {
-    const size = rootFontSizeFor(settings.ui_scale);
-    document.documentElement.style.fontSize = size;
+    // jsdom (the tests) has no matchMedia: a window that cannot say is a desktop one.
+    const query = window.matchMedia?.(PHONE_MEDIA_QUERY);
+    const apply = () => {
+      const phone = query?.matches ?? false;
+      const root = document.documentElement;
+      root.classList.toggle("phone", phone);
+      root.classList.toggle("density-compact", phone);
+      root.style.fontSize = phone
+        ? rootFontSizeOnPhone(settings.ui_scale)
+        : rootFontSizeFor(settings.ui_scale);
+    };
+    apply();
+    query?.addEventListener("change", apply);
+    return () => query?.removeEventListener("change", apply);
   }, [settings.ui_scale]);
 
   useEffect(() => {

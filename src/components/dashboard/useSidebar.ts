@@ -17,17 +17,23 @@ interface SidebarSettings {
 interface Frame {
   windowPx: number;
   rootPx: number;
+  phone: boolean;
 }
 
 function readFrame(): Frame {
   const rootPx = Number.parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
-  return { windowPx: window.innerWidth, rootPx };
+  // App.tsx marks the root `phone` while the window is a phone held sideways.
+  return {
+    windowPx: window.innerWidth,
+    rootPx,
+    phone: document.documentElement.classList.contains("phone"),
+  };
 }
 
 /**
  * The window's width and the root font size, kept current. A media query can't stand in: it
  * measures rem against the browser default, not the root size the UI scale sets, so this listens
- * for resizes and for the UI scale rewriting the root's inline style.
+ * for resizes, for the UI scale rewriting the root's inline style and for the `phone` class.
  */
 function useFrame(): Frame {
   const [frame, setFrame] = useState(readFrame);
@@ -35,7 +41,10 @@ function useFrame(): Frame {
     const update = () => setFrame(readFrame());
     window.addEventListener("resize", update);
     const observer = new MutationObserver(update);
-    observer.observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["style", "class"],
+    });
     return () => {
       window.removeEventListener("resize", update);
       observer.disconnect();
