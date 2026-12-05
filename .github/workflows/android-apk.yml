@@ -41,6 +41,10 @@ jobs:
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
           npm run tauri -- android init --ci
 
+      # The phone game is played sideways: lock the main activity to landscape.
+      - name: Lock the app to landscape
+        run: node scripts/android-landscape.mjs
+
       - name: Build the APK
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
