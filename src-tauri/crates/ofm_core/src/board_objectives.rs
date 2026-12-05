@@ -25,29 +25,84 @@ struct ObjectiveTargets {
     finance_target: u32,
 }
 
+/// How much the board asks of a club. The win and goal targets follow it, so the three targets
+/// always describe one ambition.
+#[derive(Clone, Copy)]
+enum ExpectationTier {
+    Title,
+    European,
+    MidTable,
+    Survival,
+}
+
+impl ExpectationTier {
+    /// The tier a club of `reputation` falls in, for a league whose clubs cannot be rated.
+    fn of_reputation(reputation: u32) -> Self {
+        if reputation >= 800 {
+            Self::Title
+        } else if reputation >= 650 {
+            Self::European
+        } else if reputation >= 400 {
+            Self::MidTable
+        } else {
+            Self::Survival
+        }
+    }
+
+    /// The tier of a club the board expects to finish `position` of `league_size`.
+    fn of_position(position: u32, league_size: u32) -> Self {
+        if position == 1 {
+            Self::Title
+        } else if position <= (league_size / 4).max(2) {
+            Self::European
+        } else if position <= league_size / 2 {
+            Self::MidTable
+        } else {
+            Self::Survival
+        }
+    }
+
+    /// The place the board sets for a club of this tier when nothing better is known.
+    fn position_in(self, league_size: u32) -> u32 {
+        match self {
+            Self::Title => 1,
+            Self::European => (league_size / 4).max(2),
+            Self::MidTable => (league_size / 2).max(1),
+            Self::Survival => (league_size * 3 / 4).max(league_size / 2 + 1),
+        }
+    }
+
+    fn win_percent(self) -> u32 {
+        match self {
+            Self::Title => 60,
+            Self::European => 45,
+            Self::MidTable => 30,
+            Self::Survival => 10,
+        }
+    }
+}
+
 impl ObjectiveTargets {
     /// `legs` is how many times each club meets every other: the season is `(n - 1) * legs`
     /// matches long, so a single round robin is judged on the matches it has (#1177).
-    fn new(reputation: u32, num_teams: u32, legs: u32) -> Self {
-        const HIGH_REPUTATION: u32 = 800;
-        const MEDIUM_REPUTATION: u32 = 650;
-        const LOW_REPUTATION: u32 = 400;
-
+    ///
+    /// `strength_rank` is the club's place (1 = strongest) among the league's clubs by Club OVR,
+    /// when they can all be rated. It decides what the board expects (#1510: reputation is a
+    /// creator's guide, never a measure); reputation only stands in for a league that cannot be
+    /// rated.
+    fn new(reputation: u32, num_teams: u32, legs: u32, strength_rank: Option<u32>) -> Self {
         // Degenerate worlds can reach this with a single team (the league
         // participant count is only used when > 1, but the fallback is the raw
         // team count) — clamp the position into the table and drop the win/goal
         // floors when there are no matchdays, or the objectives are impossible.
         let league_size = num_teams.max(1);
-        let expected_pos = if reputation >= HIGH_REPUTATION {
-            1
-        } else if reputation >= MEDIUM_REPUTATION {
-            (league_size / 4).max(2)
-        } else if reputation >= LOW_REPUTATION {
-            (league_size / 2).max(1)
-        } else {
-            (league_size * 3 / 4).max(league_size / 2 + 1)
-        }
-        .min(league_size);
+        let tier = match strength_rank {
+            Some(rank) => ExpectationTier::of_position(rank.clamp(1, league_size), league_size),
+            None => ExpectationTier::of_reputation(reputation),
+        };
+        let expected_pos = strength_rank
+            .unwrap_or_else(|| tier.position_in(league_size))
+            .clamp(1, league_size);
 
         let total_matchdays = if league_size > 1 {
             (league_size - 1) * legs
@@ -57,24 +112,20 @@ impl ObjectiveTargets {
 
         let win_target = if total_matchdays == 0 {
             0
-        } else if reputation >= HIGH_REPUTATION {
-            (total_matchdays * 60 / 100).max(1)
-        } else if reputation >= MEDIUM_REPUTATION {
-            (total_matchdays * 45 / 100).max(1)
-        } else if reputation >= LOW_REPUTATION {
-            (total_matchdays * 30 / 100).max(1)
         } else {
-            (total_matchdays * 10 / 100).max(1)
+            (total_matchdays * tier.win_percent() / 100).max(1)
         };
 
         let goals_target = if total_matchdays == 0 {
             0
-        } else if reputation >= HIGH_REPUTATION {
-            (total_matchdays * 3 / 2).max(20)
-        } else if reputation >= MEDIUM_REPUTATION {
-            (total_matchdays / 2).max(15)
         } else {
-            (total_matchdays / 5).max(10)
+            match tier {
+                ExpectationTier::Title => (total_matchdays * 3 / 2).max(20),
+                ExpectationTier::European => (total_matchdays / 2).max(15),
+                ExpectationTier::MidTable | ExpectationTier::Survival => {
+                    (total_matchdays / 5).max(10)
+                }
+            }
         };
 
         Self {
@@ -115,6 +166,35 @@ fn target_earns_continental_place(game: &Game, league: &League, target: u32) -> 
     })
 }
 
+/// The club's place (1 = strongest) among the clubs of `league` by Club OVR at full strength, or
+/// None when any of them cannot field eleven: a partial table would rank the club against only
+/// the clubs that could be rated.
+fn strength_rank_in(game: &Game, league: &League, club_id: &str) -> Option<u32> {
+    let ids: Vec<&str> = if league.participant_ids.is_empty() {
+        league
+            .standings
+            .iter()
+            .map(|entry| entry.team_id.as_str())
+            .collect()
+    } else {
+        league.participant_ids.iter().map(String::as_str).collect()
+    };
+    if ids.len() < 2 || !ids.contains(&club_id) {
+        return None;
+    }
+    let rating = |id: &str| {
+        crate::club_rating::club_ovr(game, id, crate::club_rating::Availability::FullStrength)
+    };
+    let own = rating(club_id)?;
+    let mut stronger = 0;
+    for id in ids.iter().filter(|&&id| id != club_id) {
+        if rating(id)? > own {
+            stronger += 1;
+        }
+    }
+    Some(stronger + 1)
+}
+
 fn targets_for_club(game: &Game, team: &Team) -> ObjectiveTargets {
     let league = if game.competitions.is_empty() {
         game.league.as_ref()
@@ -138,7 +218,8 @@ fn targets_for_club(game: &Game, team: &Team) -> ObjectiveTargets {
     let legs = league.map_or(2, |league| {
         u32::from(crate::schedule::league_table_legs(league))
     });
-    let mut targets = ObjectiveTargets::new(team.reputation, num_teams, legs);
+    let strength_rank = league.and_then(|league| strength_rank_in(game, league, &team.id));
+    let mut targets = ObjectiveTargets::new(team.reputation, num_teams, legs, strength_rank);
     // Winning the title stays the stronger description, even when it also earns a berth.
     if targets.opening_expectation.target_position != 1
         && league.is_some_and(|league| {
@@ -274,6 +355,29 @@ pub fn generate_objectives(game: &mut Game) {
         let msg = build_objectives_message(&targets, season, today);
         crate::inbox::emit(game, msg);
     }
+}
+
+/// Whether the user's club stands at or above the place the board set for it this season.
+/// False when there is no such target or no table to read, so the board's per-match mood stays
+/// at its plain rule for a club it has set nothing for.
+pub(crate) fn user_club_is_on_track(game: &Game) -> bool {
+    let (Some(team_id), Some(league)) = (game.manager.team_id.as_deref(), game.user_league())
+    else {
+        return false;
+    };
+    let Some(target) = game
+        .board_objectives
+        .iter()
+        .find(|objective| objective.objective_type == ObjectiveType::LeaguePosition)
+        .map(|objective| objective.target)
+    else {
+        return false;
+    };
+    league
+        .sorted_standings()
+        .iter()
+        .position(|entry| entry.team_id == team_id)
+        .is_some_and(|index| (index as u32) < target)
 }
 
 /// Update objective progress based on current standings. Called daily.
@@ -534,6 +638,41 @@ mod tests {
             message.i18n_params.get("financeTarget"),
             Some(&"100".to_string())
         );
+    }
+
+    /// A four-club league of equal reputation (500) in which the user's club, team1, has a squad
+    /// rated `user_rating` and the others 50, 60 and 70.
+    fn objective_position_with_user_squad_rated(user_rating: u8) -> u32 {
+        let mut game = make_game(500, 1, 4);
+        for (club, rating) in [
+            ("team1", user_rating),
+            ("team2", 50),
+            ("team3", 60),
+            ("team4", 70),
+        ] {
+            game.players
+                .extend(crate::test_support::natural_eleven(club, club, rating));
+        }
+
+        generate_objectives(&mut game);
+
+        objective_by_id(&game, "obj_position").target
+    }
+
+    /// Given four clubs of equal reputation, the user's with the best squad
+    /// When the board sets its league target
+    /// Then it wants the title: the target follows the squad, not the reputation (#1510)
+    #[test]
+    fn the_board_wants_the_title_from_the_strongest_squad_whatever_its_reputation() {
+        assert_eq!(objective_position_with_user_squad_rated(80), 1);
+    }
+
+    /// Given the same four clubs, the user's with the weakest squad
+    /// When the board sets its league target
+    /// Then it asks only for survival (4th): equal reputation does not mean an equal target
+    #[test]
+    fn the_board_asks_only_survival_of_the_weakest_squad_whatever_its_reputation() {
+        assert_eq!(objective_position_with_user_squad_rated(40), 4);
     }
 
     #[test]

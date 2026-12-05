@@ -1011,6 +1011,62 @@ fn apply_match_report_board_satisfaction_decreases_on_loss() {
     );
 }
 
+/// A user club on 50 satisfaction whose board wants `target` and whose table puts it `first`
+/// or last of the two.
+fn game_where_the_board_wants_position(target: u32, first: bool) -> Game {
+    let mut game = make_game_with_match();
+    game.manager.satisfaction = 50;
+    game.board_objectives = vec![ofm_core::game::BoardObjective {
+        id: "obj_position".to_string(),
+        description: "boardObjectives.objective.LeaguePosition".to_string(),
+        target,
+        objective_type: ofm_core::game::ObjectiveType::LeaguePosition,
+        met: false,
+    }];
+    let league = game.league.as_mut().unwrap();
+    let (user, other) = if first { (0, 1) } else { (1, 0) };
+    league.standings[user].points = 30;
+    league.standings[other].points = 10;
+    game
+}
+
+/// Given a club the board wants in 2nd, and which sits 1st
+/// When it loses a match
+/// Then the board takes off 1, not the 3 it takes off a club behind its target: a manager who
+///      is where the board wants him is not worn down to the sack by ordinary defeats (#1509)
+#[test]
+fn a_defeat_costs_less_when_the_club_is_where_the_board_wants_it() {
+    let mut game = game_where_the_board_wants_position(2, true);
+
+    turn::apply_match_report(&mut game, 0, "team1", "team2", &empty_report(0, 3));
+
+    assert_eq!(game.manager.satisfaction, 49);
+}
+
+/// Given a club the board wants 1st, and which sits 2nd
+/// When it loses a match
+/// Then the board takes off the full 3
+#[test]
+fn a_defeat_costs_the_full_three_when_the_club_is_behind_its_target() {
+    let mut game = game_where_the_board_wants_position(1, false);
+
+    turn::apply_match_report(&mut game, 0, "team1", "team2", &empty_report(0, 3));
+
+    assert_eq!(game.manager.satisfaction, 47);
+}
+
+/// Given a club the board wants in 2nd, and which sits 1st
+/// When it draws a match
+/// Then the board neither adds nor takes off anything
+#[test]
+fn a_draw_costs_nothing_when_the_club_is_where_the_board_wants_it() {
+    let mut game = game_where_the_board_wants_position(2, true);
+
+    turn::apply_match_report(&mut game, 0, "team1", "team2", &empty_report(1, 1));
+
+    assert_eq!(game.manager.satisfaction, 50);
+}
+
 #[test]
 fn apply_match_report_fan_approval_changes() {
     let mut game = make_game_with_match();

@@ -231,17 +231,19 @@ pub(super) fn apply_match_report_in<F>(
         } else {
             report.home_goals
         };
+        // A club where the board wants it is not worn down by ordinary draws and defeats: at
+        // the old flat rate (+2, -1, -3) any side that wins under 43% of its matches drained
+        // satisfaction to the sack before the season-end review that would have rewarded it (#1509).
+        let on_track = crate::board_objectives::user_club_is_on_track(game);
         let sat_delta: i8 = if user_goals > opp_goals {
             2
-        }
-        // win: +2
-        else if user_goals == opp_goals {
+        } else if user_goals == opp_goals {
+            if on_track { 0 } else { -1 }
+        } else if on_track {
             -1
-        }
-        // draw: -1
-        else {
+        } else {
             -3
-        }; // loss: -3
+        };
         let new_sat = (game.manager.satisfaction as i16 + sat_delta as i16).clamp(0, 100) as u8;
         game.manager.satisfaction = new_sat;
 
