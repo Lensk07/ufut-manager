@@ -1159,6 +1159,107 @@ fn repeated_critical_finance_weeks_continue_to_reduce_satisfaction() {
     );
 }
 
+/// Puts the user's manager in post at `team1` since `weeks_ago` weeks before the game's date.
+fn in_post_since(game: &mut Game, weeks_ago: i64) {
+    let started = game.clock.current_date.date_naive() - chrono::Duration::weeks(weeks_ago);
+    game.manager
+        .career_history
+        .push(domain::manager::ManagerCareerEntry::open(
+            "team1".to_string(),
+            "Test FC".to_string(),
+            started.format("%Y-%m-%d").to_string(),
+        ));
+}
+
+/// The club is put in debt once, as the other tests do, and then left to run: the cash journal
+/// follows the team's balance, so it is not reset between weeks.
+fn weeks_of_critical_finances(game: &mut Game, weeks: u32) {
+    game.teams[0].finance = -50_000;
+    for _ in 0..weeks {
+        finances::process_weekly_finances(game);
+        game.clock.current_date += chrono::Duration::days(7);
+    }
+}
+
+fn board_pressure_messages(game: &Game) -> usize {
+    game.messages
+        .iter()
+        .filter(|message| message.id.starts_with("finance_board_pressure_"))
+        .count()
+}
+
+/// Given a manager three weeks into a new job at a club whose finances are Critical (#1523)
+/// When the weekly finances run
+/// Then the board does not dock satisfaction or announce a penalty: he inherited the wage bill
+#[test]
+fn a_new_manager_is_not_pressed_about_finances_in_his_first_thirteen_weeks() {
+    let mut game = make_monday_game();
+    in_post_since(&mut game, 3);
+    game.manager.satisfaction = 80;
+
+    weeks_of_critical_finances(&mut game, 1);
+
+    assert_eq!(
+        (game.manager.satisfaction, board_pressure_messages(&game)),
+        (80, 0)
+    );
+}
+
+/// Given the same club, once the manager has been in post fourteen weeks
+/// When the weekly finances run
+/// Then the pressure starts: the grace is a grace, not an exemption
+#[test]
+fn finance_pressure_starts_once_the_first_thirteen_weeks_are_over() {
+    let mut game = make_monday_game();
+    in_post_since(&mut game, 14);
+    game.manager.satisfaction = 80;
+
+    weeks_of_critical_finances(&mut game, 1);
+
+    assert_eq!(
+        (game.manager.satisfaction, board_pressure_messages(&game)),
+        (76, 1)
+    );
+}
+
+/// Given a club in Critical finances week after week
+/// When a manager long in post goes through five weeks
+/// Then the board takes 15 satisfaction in all (4 + 4 + 4 + 3) and then nothing more
+#[test]
+fn finance_pressure_costs_at_most_fifteen_satisfaction_in_a_season() {
+    let mut game = make_monday_game();
+    in_post_since(&mut game, 52);
+    game.manager.satisfaction = 80;
+
+    weeks_of_critical_finances(&mut game, 5);
+
+    assert_eq!(
+        (game.manager.satisfaction, board_pressure_messages(&game)),
+        (65, 4)
+    );
+}
+
+/// Given pressure the board applied more than a year ago
+/// When the weekly finances run
+/// Then it does not count against this season's allowance
+#[test]
+fn finance_pressure_from_over_a_year_ago_does_not_count_against_the_cap() {
+    let mut game = make_monday_game();
+    in_post_since(&mut game, 100);
+    game.manager.satisfaction = 80;
+    for weeks in 60..70 {
+        let old = game.clock.current_date.date_naive() - chrono::Duration::weeks(weeks);
+        game.emitted_events.insert(format!(
+            "finance_board_pressure_p4_{}",
+            old.format("%Y-%m-%d")
+        ));
+    }
+
+    weeks_of_critical_finances(&mut game, 1);
+
+    assert_eq!(game.manager.satisfaction, 76);
+}
+
 #[test]
 fn critical_warning_when_in_debt() {
     let mut game = make_monday_game();
