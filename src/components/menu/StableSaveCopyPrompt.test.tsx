@@ -15,7 +15,10 @@ vi.mock("../../services/stableSaveCopyService", () => ({
 vi.mock("../../lib/logger", () => ({
   logError: (message: string) => logError(message),
 }));
-vi.mock("../../utils/backendI18n", () => ({
+// Only the error resolver is replaced; the text resolver stays real so a save name is resolved as
+// the game resolves it.
+vi.mock("../../utils/backendI18n", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../utils/backendI18n")>()),
   resolveBackendError: (error: unknown) => `resolved:${String(error)}`,
 }));
 vi.mock("react-i18next", () => ({

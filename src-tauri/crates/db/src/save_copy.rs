@@ -5,11 +5,14 @@
 //! them. A save's SQLite `user_version` is the number of migrations it has had; one above this
 //! build's `MIGRATION_COUNT` was written by a newer build and stays where it is.
 //!
-//! The source folder belongs to another build, which may be running, and is never written. No
-//! SQLite connection is opened on a source file: opening one can leave a journal behind, and
-//! `GameDatabase::open` migrates. Its index is read as plain JSON, and a save's version is read
-//! from the SQLite header bytes. Only the copy is ever opened, once it sits in this build's
-//! folder, where it is validated and indexed exactly as an index rebuild would read it.
+//! The source folder belongs to another build, which may be running, and is never written. The
+//! planning step opens no SQLite connection on it: its index is read as plain JSON, and a save's
+//! version is read from the SQLite header bytes. The copy itself reads the save through one
+//! read-only connection and SQLite's backup, which takes a consistent snapshot: a plain file copy
+//! can carry pages of a write that later rolls back (#1536). That connection never migrates and,
+//! with a rollback journal, creates nothing in the source folder. Only the copy is ever opened
+//! for writing, once it sits in this build's folder, where it is validated and indexed exactly as
+//! an index rebuild would read it.
 
 use std::fs;
 use std::io::Read;
@@ -166,19 +169,28 @@ fn copy_one(
         return adopt_published(manager, &destination, Published::Earlier);
     }
     let source = source_saves_dir.join(&save.db_filename);
-    let before = fingerprint(&source);
-
-    let Ok(staging) = stage_copy(&source, manager.saves_dir(), &save.db_filename) else {
-        return Err(COPY_FAILED_ERROR.to_string());
+    // The stable build may be running. Pages of a write under way are never copied (the snapshot
+    // is consistent), but a journal that may belong to a live writer is not worked around: only
+    // one that has sat untouched for `STALE_JOURNAL_AGE` is a leftover of a crash.
+    let staging = match write_state(&source) {
+        WriteState::InUse => return Err(SOURCE_IN_USE_ERROR.to_string()),
+        WriteState::Idle => {
+            let before = fingerprint(&source);
+            let staging =
+                stage_result(stage_copy(&source, manager.saves_dir(), &save.db_filename))?;
+            // A write that began and ended during the copy leaves the fingerprint changed.
+            if !copied_cleanly(before, &source) {
+                remove_leftover(&staging);
+                return Err(SOURCE_IN_USE_ERROR.to_string());
+            }
+            staging
+        }
+        WriteState::CrashLeftover => stage_result(stage_crash_leftover(
+            &source,
+            manager.saves_dir(),
+            &save.db_filename,
+        ))?,
     };
-    // The stable build may be running. A journal or WAL beside the save means a write was under
-    // way (or was cut short by a crash), and a write that began during the copy leaves pages from
-    // before and after it in the copy, which can still read as a save and only fail on load.
-    // Checked once, after the copy, so there is one rule for both.
-    if !copied_cleanly(before, &source) {
-        remove_leftover(&staging);
-        return Err(SOURCE_IN_USE_ERROR.to_string());
-    }
     match publish_without_replacing(&staging, &destination) {
         Ok(true) => {}
         Ok(false) => return Ok(CopyOutcome::AlreadyPresent),
@@ -215,26 +227,152 @@ fn adopt_published(
     }
 }
 
+/// What the save's sidecar files say about its owner.
+enum WriteState {
+    /// No journal or WAL: nobody is mid-write.
+    Idle,
+    /// A write-ahead log, or a journal touched recently: a live writer is possible.
+    InUse,
+    /// A rollback journal untouched for `STALE_JOURNAL_AGE`: a write the owner never finished.
+    CrashLeftover,
+}
+
+/// A rollback journal only exists while a write is under way, which takes moments. One that has
+/// not been touched for this long was left by a crash (#1528), so it can be dealt with in a copy.
+const STALE_JOURNAL_AGE: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+fn write_state(db_path: &Path) -> WriteState {
+    let sidecar = |suffix: &str| {
+        let mut name = db_path.as_os_str().to_owned();
+        name.push(suffix);
+        PathBuf::from(name)
+    };
+    if sidecar("-wal").exists() {
+        return WriteState::InUse;
+    }
+    let Ok(journal) = fs::metadata(sidecar("-journal")) else {
+        return WriteState::Idle;
+    };
+    let untouched_for = journal
+        .modified()
+        .ok()
+        .and_then(|modified| std::time::SystemTime::now().duration_since(modified).ok());
+    match untouched_for {
+        Some(age) if age >= STALE_JOURNAL_AGE => WriteState::CrashLeftover,
+        _ => WriteState::InUse,
+    }
+}
+
+fn stage_result(staged: Result<PathBuf, StageError>) -> Result<PathBuf, String> {
+    staged.map_err(|error| match error {
+        StageError::SourceInUse => SOURCE_IN_USE_ERROR.to_string(),
+        StageError::Failed => COPY_FAILED_ERROR.to_string(),
+    })
+}
+
+/// Stage a save whose rollback journal is a crash leftover: copy the save and its journal side
+/// by side under the staging name, and let SQLite roll the journal back by opening the copy.
+/// The source is only read, and nothing is rolled back there. Fingerprints of both files taken
+/// around the copy catch an owner that started writing after all.
+fn stage_crash_leftover(
+    source: &Path,
+    dir: &Path,
+    db_filename: &str,
+) -> Result<PathBuf, StageError> {
+    let journal = {
+        let mut name = source.as_os_str().to_owned();
+        name.push("-journal");
+        PathBuf::from(name)
+    };
+    fs::create_dir_all(dir).map_err(|_| StageError::Failed)?;
+    let staging = dir.join(format!("{db_filename}.{}.copying", uuid::Uuid::new_v4()));
+    let staging_journal = {
+        let mut name = staging.as_os_str().to_owned();
+        name.push("-journal");
+        PathBuf::from(name)
+    };
+    let cleanup = || {
+        remove_leftover(&staging);
+        remove_leftover(&staging_journal);
+    };
+    let before = (fingerprint(source), fingerprint(&journal));
+    let copied = fs::copy(source, &staging).and_then(|_| fs::copy(&journal, &staging_journal));
+    if copied.is_err() {
+        cleanup();
+        return Err(StageError::Failed);
+    }
+    if before.0.is_none() || before != (fingerprint(source), fingerprint(&journal)) {
+        cleanup();
+        return Err(StageError::SourceInUse);
+    }
+    // The first read of a database with a hot journal rolls it back.
+    let rolled_back = rusqlite::Connection::open(&staging).and_then(|connection| {
+        connection.query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| {
+            row.get::<_, i64>(0)
+        })
+    });
+    remove_leftover(&staging_journal);
+    match rolled_back {
+        Ok(_) => Ok(staging),
+        Err(_) => {
+            cleanup();
+            Err(StageError::Failed)
+        }
+    }
+}
+
+/// Why a save could not be staged.
+#[derive(Debug, PartialEq, Eq)]
+enum StageError {
+    /// The save's owner holds a lock on it, so a write is under way.
+    SourceInUse,
+    /// Anything else: the file is gone, is not a database, or the disk refused the copy.
+    Failed,
+}
+
 /// Copy `source` into a staging file in `dir`, under a name no index rebuild picks up: a copy
 /// cut short leaves a `.copying` file, never a `.db` that looks like a save. The name is unique
 /// and the file is created exclusively, because nothing stops two nightly windows copying the
 /// same save at once: the save manager's lock is per process.
-fn stage_copy(source: &Path, dir: &Path, db_filename: &str) -> std::io::Result<PathBuf> {
-    fs::create_dir_all(dir)?;
+fn stage_copy(source: &Path, dir: &Path, db_filename: &str) -> Result<PathBuf, StageError> {
+    fs::create_dir_all(dir).map_err(|_| StageError::Failed)?;
     let staging = dir.join(format!("{db_filename}.{}.copying", uuid::Uuid::new_v4()));
-    let mut target = fs::OpenOptions::new()
+    fs::OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&staging)?;
-    let copied = fs::File::open(source)
-        .and_then(|mut from| std::io::copy(&mut from, &mut target))
-        .and_then(|_| target.sync_all());
-    drop(target);
-    if let Err(error) = copied {
-        remove_leftover(&staging);
-        return Err(error);
+        .open(&staging)
+        .map_err(|_| StageError::Failed)?;
+    match snapshot_into(source, &staging) {
+        Ok(()) => Ok(staging),
+        Err(error) => {
+            remove_leftover(&staging);
+            Err(error)
+        }
     }
-    Ok(staging)
+}
+
+/// Write a consistent snapshot of the save at `source` into `staging`. One backup step copies
+/// every page inside a single read transaction, so the source's lock is held for as short a time
+/// as a copy can take, and pages of a write still under way are never read: a writer that holds
+/// the lock makes this fail at once (no waiting) instead of being copied half done.
+fn snapshot_into(source: &Path, staging: &Path) -> Result<(), StageError> {
+    use rusqlite::backup::{Backup, StepResult};
+    use rusqlite::{Connection, OpenFlags};
+
+    let from = Connection::open_with_flags(
+        source,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+    )
+    .map_err(|_| StageError::Failed)?;
+    from.busy_timeout(std::time::Duration::ZERO)
+        .map_err(|_| StageError::Failed)?;
+    let mut to = Connection::open(staging).map_err(|_| StageError::Failed)?;
+    let backup = Backup::new(&from, &mut to).map_err(|_| StageError::Failed)?;
+    match backup.step(-1) {
+        Ok(StepResult::Done) => Ok(()),
+        Ok(StepResult::Busy | StepResult::Locked) => Err(StageError::SourceInUse),
+        Ok(_) | Err(_) => Err(StageError::Failed),
+    }
 }
 
 /// Put `staging` at `destination` unless something is already there, then drop the staging
@@ -1137,8 +1275,16 @@ mod tests {
         let second = stage_copy(&source, nightly.path(), &files[0]).unwrap();
 
         assert_ne!(first, second);
-        assert_eq!(fs::read(&first).unwrap(), fs::read(&source).unwrap());
-        assert_eq!(fs::read(&second).unwrap(), fs::read(&source).unwrap());
+        // A snapshot is a valid copy of the same save, not the same bytes: SQLite rewrites the
+        // header of the file it writes.
+        let tables = |path: &Path| -> i64 {
+            Connection::open(path)
+                .unwrap()
+                .query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| row.get(0))
+                .unwrap()
+        };
+        assert_eq!(tables(&first), tables(&source));
+        assert_eq!(tables(&second), tables(&source));
     }
 
     /// Given a save that another copy (a second nightly window) put in place after this copy
@@ -1332,5 +1478,159 @@ mod tests {
             .filter(|name| name.starts_with("00-"))
             .collect();
         assert!(left_in_nightly.is_empty(), "{left_in_nightly:?}");
+    }
+    /// A save the way the stable build leaves it mid-write: a writer in the middle of a
+    /// transaction whose pages did not fit in its cache, so some of them are already in the
+    /// file under an exclusive lock. The writer is returned so the test decides how it ends.
+    fn save_with_a_write_spilled_into_the_file(source: &Path) -> Connection {
+        let writer = Connection::open(source).unwrap();
+        writer.pragma_update(None, "cache_size", 2).unwrap();
+        writer
+            .execute_batch(
+                "BEGIN;
+                 CREATE TABLE scratch (x BLOB);
+                 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 3000)
+                 INSERT INTO scratch SELECT zeroblob(2000) FROM n;",
+            )
+            .unwrap();
+        writer
+    }
+
+    /// Given the stable build in the middle of a write whose pages have already spilled into
+    /// the save file (#1536),
+    /// when the save is staged,
+    /// then nothing is staged: a plain file copy would carry pages of a write that can still
+    /// roll back, and the before-and-after fingerprints cannot tell once it has.
+    #[test]
+    fn a_save_with_a_write_spilled_into_the_file_is_not_staged() {
+        let stable = tempfile::tempdir().unwrap();
+        let nightly = tempfile::tempdir().unwrap();
+        let files = stable_saves(stable.path(), &["Mid write"]);
+        let source = stable.path().join(&files[0]);
+        let _writer = save_with_a_write_spilled_into_the_file(&source);
+
+        let staged = stage_copy(&source, nightly.path(), &files[0]);
+
+        assert!(staged.is_err(), "a mid-write save was staged: {staged:?}");
+        let left: Vec<_> = fs::read_dir(nightly.path()).unwrap().collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    /// Given the same write that then rolled back,
+    /// when the save is staged,
+    /// then the copy passes SQLite's integrity check, keeps the career, and holds nothing of the
+    /// write that never happened.
+    #[test]
+    fn a_save_whose_write_rolled_back_is_staged_without_the_write() {
+        let stable = tempfile::tempdir().unwrap();
+        let nightly = tempfile::tempdir().unwrap();
+        let files = stable_saves(stable.path(), &["Rolled back"]);
+        let source = stable.path().join(&files[0]);
+        let writer = save_with_a_write_spilled_into_the_file(&source);
+        writer.execute_batch("ROLLBACK").unwrap();
+        drop(writer);
+
+        let staged = stage_copy(&source, nightly.path(), &files[0]).unwrap();
+
+        let copy = Connection::open(&staged).unwrap();
+        let integrity: String = copy
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        let scratch: i64 = copy
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'scratch'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(
+            scratch, 0,
+            "the copy holds a table from a rolled-back write"
+        );
+        let version: i64 = copy
+            .query_row("PRAGMA user_version", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(version, MIGRATION_COUNT as i64);
+    }
+    /// Make `path` look as if it was last written an hour ago.
+    fn written_an_hour_ago(path: &Path) {
+        let file = fs::OpenOptions::new().write(true).open(path).unwrap();
+        file.set_modified(SystemTime::now() - std::time::Duration::from_secs(3600))
+            .unwrap();
+    }
+
+    /// The stable folder after the stable build died mid-write (#1528): the save has pages of
+    /// the write that never finished, and its rollback journal, hours old, is beside it.
+    fn stable_save_left_by_a_crash(stable: &Path) -> String {
+        let files = stable_saves(stable, &["Crashed"]);
+        let file = &files[0];
+        let scratch = tempfile::tempdir().unwrap();
+        fs::copy(stable.join(file), scratch.path().join(file)).unwrap();
+        let writer = save_with_a_write_spilled_into_the_file(&scratch.path().join(file));
+        let journal = format!("{file}-journal");
+        fs::copy(scratch.path().join(file), stable.join(file)).unwrap();
+        fs::copy(scratch.path().join(&journal), stable.join(&journal)).unwrap();
+        drop(writer);
+        written_an_hour_ago(&stable.join(&journal));
+        files.into_iter().next().unwrap()
+    }
+
+    /// Given a stable save whose rollback journal is a leftover of a crash, hours old,
+    /// when the saves are copied,
+    /// then the career comes over as it was before the interrupted write (SQLite rolls the
+    /// journal back in the copy only), and the stable folder is left as it was.
+    #[test]
+    fn a_stale_journal_does_not_block_the_copy_and_is_rolled_back_in_the_copy() {
+        let stable = tempfile::tempdir().unwrap();
+        let nightly = tempfile::tempdir().unwrap();
+        let file = stable_save_left_by_a_crash(stable.path());
+        let (before, _) = snapshot(stable.path());
+        let mut manager = SaveManager::init(nightly.path()).unwrap();
+
+        let report = copy_saves_into(&mut manager, stable.path());
+
+        assert_eq!(
+            filenames(&report.copied),
+            vec![file.as_str()],
+            "{:?}",
+            report.failed
+        );
+        let copy = Connection::open(nightly.path().join(&file)).unwrap();
+        let integrity: String = copy
+            .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(integrity, "ok");
+        let scratch: i64 = copy
+            .query_row(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'scratch'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(scratch, 0, "the copy holds pages of the interrupted write");
+        let (after, _) = snapshot(stable.path());
+        assert_eq!(before, after, "the stable folder was touched");
+    }
+
+    /// Given a journal that is only seconds old (the stable build may be writing right now),
+    /// when the saves are copied,
+    /// then the save is still refused as in use.
+    #[test]
+    fn a_fresh_journal_still_blocks_the_copy() {
+        let stable = tempfile::tempdir().unwrap();
+        let nightly = tempfile::tempdir().unwrap();
+        let files = stable_saves(stable.path(), &["Writing now"]);
+        fs::write(
+            stable.path().join(format!("{}-journal", files[0])),
+            b"journal",
+        )
+        .unwrap();
+        let mut manager = SaveManager::init(nightly.path()).unwrap();
+
+        let report = copy_saves_into(&mut manager, stable.path());
+
+        assert!(report.copied.is_empty());
+        assert_eq!(report.failed[0].error, SOURCE_IN_USE_ERROR);
     }
 }

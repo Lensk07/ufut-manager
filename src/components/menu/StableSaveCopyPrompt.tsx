@@ -11,7 +11,7 @@ import type { SaveCopyCandidate } from "../../store/generated/SaveCopyCandidate"
 import type { SaveCopyFailure } from "../../store/generated/SaveCopyFailure";
 import type { SaveCopyPlan } from "../../store/generated/SaveCopyPlan";
 import type { SaveCopyReport } from "../../store/generated/SaveCopyReport";
-import { resolveBackendError } from "../../utils/backendI18n";
+import { resolveBackendError, resolveBackendText } from "../../utils/backendI18n";
 import { Button, Dialog } from "../ui";
 
 /**
@@ -301,12 +301,16 @@ function FailureList({ heading, failures }: { heading: string; failures: SaveCop
   );
 }
 
-/** A career's name, then its manager and club when the stable index recorded them. */
+/**
+ * A career's name, then its manager and club when the stable index recorded them. Older builds
+ * stored a generated name as a translation key, so it is resolved the way the saves list does; a
+ * name the player typed resolves to itself.
+ */
 function SaveName({ save }: { save: SaveCopyCandidate }) {
   const detail = [save.manager_name, save.team_name].filter((part) => part !== "").join(" · ");
   return (
     <>
-      <p className="text-body font-medium text-fg">{save.name}</p>
+      <p className="text-body font-medium text-fg">{resolveBackendText(save.name, save.name)}</p>
       {detail !== "" && <p className="text-caption text-fg-muted">{detail}</p>}
     </>
   );
