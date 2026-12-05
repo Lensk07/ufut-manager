@@ -90,6 +90,28 @@ describe("sidebarLayout", () => {
   });
 
   /**
+   * Given Normal on a phone held sideways, 844px wide at a 14px root, where the open sidebar and a
+   * 40rem page would still fit
+   * When the sidebar is laid out
+   * Then it rests as a rail and opens over the page as a drawer, so the page keeps the width.
+   */
+  it("rests as a rail on a phone even when the open sidebar would fit", () => {
+    const frame = { windowPx: 844, rootPx: 14, phone: true };
+    const rail = sidebarLayout({ width: "standard", behaviour: "normal", ...closed }, frame);
+    expect(rail).toMatchObject({
+      slot: "rail",
+      drawn: "rail",
+      toggle: "expand",
+      opensDrawer: true,
+    });
+    const desktop = sidebarLayout(
+      { width: "standard", behaviour: "normal", ...closed },
+      { windowPx: 844, rootPx: 14 },
+    );
+    expect(desktop).toMatchObject({ slot: "standard", toggle: "collapse" });
+  });
+
+  /**
    * Given Expand on hover, Expand on click and Icons only, in a window with plenty of room
    * When they are laid out at rest, and opened
    * Then all three rest as a rail; hover opens over the page with no button and closes when the pointer

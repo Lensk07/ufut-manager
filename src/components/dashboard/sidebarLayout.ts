@@ -27,6 +27,8 @@ interface SidebarFrame {
   windowPx: number;
   /** The root font size, which the UI scale sets: the sidebar's rem follow it. */
   rootPx: number;
+  /** A phone held sideways: the sidebar rests as a rail whatever the width, and opens as a drawer. */
+  phone?: boolean;
 }
 
 export interface SidebarLayout {
@@ -45,7 +47,8 @@ export interface SidebarLayout {
 }
 
 /** Whether a window is too narrow for the open sidebar and a page of `MIN_PAGE_REM` beside it. */
-function tooNarrow(width: SidebarWidth, { windowPx, rootPx }: SidebarFrame): boolean {
+function tooNarrow(width: SidebarWidth, { windowPx, rootPx, phone }: SidebarFrame): boolean {
+  if (phone) return true;
   return windowPx < (MIN_PAGE_REM + SIDEBAR_REM[width]) * rootPx;
 }
 

@@ -613,17 +613,21 @@ export default function MainMenu() {
       </div>
 
       {/* Theme Toggle */}
-      <ThemeToggle className="absolute top-6 right-6 z-20" />
+      <ThemeToggle className="absolute top-6 right-6 phone:top-2 phone:right-2 z-20" />
 
       {/* Main Card */}
-      <div className="relative z-10 w-full max-w-md">
+      <div className="relative z-10 w-full max-w-md phone:max-w-3xl">
         {/* Top accent bar */}
         <div className="h-1.5 bg-gradient-to-r from-primary-500 via-accent-400 to-primary-500 rounded-t-2xl" />
 
-        <div className="bg-white dark:bg-navy-800 p-8 rounded-b-2xl shadow-xl dark:shadow-2xl border border-gray-200 dark:border-navy-600 border-t-0 transition-all duration-500">
+        <div
+          className={`bg-white dark:bg-navy-800 p-8 phone:p-4 rounded-b-2xl shadow-xl dark:shadow-2xl border border-gray-200 dark:border-navy-600 border-t-0 transition-all duration-500 ${menuState === "main" ? "phone:flex phone:items-center phone:gap-6" : ""}`}
+        >
           {/* Logo */}
-          <div className="flex flex-col items-center gap-2">
-            <UfutMark size="9rem" label={t("app.name")} />
+          <div
+            className={`flex flex-col items-center gap-2 phone:w-44 phone:shrink-0 ${menuState === "main" ? "" : "phone:hidden"}`}
+          >
+            <UfutMark size="9rem" label={t("app.name")} className="phone:h-24 phone:w-24" />
             <p className="bg-gradient-to-r from-accent-300 via-accent-100 to-accent-600 bg-clip-text font-heading text-display font-bold uppercase tracking-label text-transparent">
               UFUT
             </p>
@@ -632,15 +636,15 @@ export default function MainMenu() {
             </p>
           </div>
 
-          <div className="border-t border-gray-200 dark:border-navy-600 my-8 transition-colors duration-500" />
+          <div className="border-t border-gray-200 dark:border-navy-600 my-8 phone:hidden transition-colors duration-500" />
 
           {/* Main Menu */}
           {menuState === "main" && (
-            <div className="flex flex-col gap-3">
+            <div className="flex flex-col gap-3 phone:grid phone:min-w-0 phone:flex-1 phone:grid-cols-2 phone:gap-2">
               <button
                 type="button"
                 onClick={() => setMenuState("create")}
-                className="ufut-gold-move group flex items-center justify-between w-full p-4 text-navy-900 rounded-xl"
+                className="ufut-gold-move group flex items-center justify-between w-full p-4 phone:p-3 text-navy-900 rounded-xl"
               >
                 <div className="flex items-center gap-3">
                   <PlusCircle className="w-6 h-6" />
@@ -654,7 +658,7 @@ export default function MainMenu() {
               <button
                 type="button"
                 onClick={handleOpenLoadMenu}
-                className="group flex items-center justify-between w-full p-4 bg-white dark:bg-navy-700 hover:bg-gray-50 dark:hover:bg-navy-600 text-gray-800 dark:text-gray-200 rounded-xl transition-all duration-300 border border-gray-200 dark:border-navy-600 hover:border-accent-400 dark:hover:border-accent-400 shadow-sm"
+                className="group flex items-center justify-between w-full p-4 phone:p-3 bg-white dark:bg-navy-700 hover:bg-gray-50 dark:hover:bg-navy-600 text-gray-800 dark:text-gray-200 rounded-xl transition-all duration-300 border border-gray-200 dark:border-navy-600 hover:border-accent-400 dark:hover:border-accent-400 shadow-sm"
               >
                 <div className="flex items-center gap-3">
                   <FolderOpen className="w-6 h-6 text-accent-500 dark:text-accent-400" />
@@ -668,7 +672,7 @@ export default function MainMenu() {
               <button
                 type="button"
                 onClick={() => navigate("/world-editor")}
-                className="group flex items-center justify-between w-full p-4 bg-white dark:bg-navy-700 hover:bg-gray-50 dark:hover:bg-navy-600 text-gray-800 dark:text-gray-200 rounded-xl transition-all duration-300 border border-gray-200 dark:border-navy-600 hover:border-accent-400 dark:hover:border-accent-400 shadow-sm"
+                className="group flex items-center justify-between w-full p-4 phone:p-3 bg-white dark:bg-navy-700 hover:bg-gray-50 dark:hover:bg-navy-600 text-gray-800 dark:text-gray-200 rounded-xl transition-all duration-300 border border-gray-200 dark:border-navy-600 hover:border-accent-400 dark:hover:border-accent-400 shadow-sm"
               >
                 <div className="flex items-center gap-3">
                   <Package className="w-6 h-6 text-accent-500 dark:text-accent-400" />
@@ -682,7 +686,7 @@ export default function MainMenu() {
               <button
                 type="button"
                 onClick={() => navigate("/settings", { state: { from: "/" } })}
-                className="group flex items-center justify-between w-full p-4 bg-white dark:bg-navy-700 hover:bg-gray-50 dark:hover:bg-navy-600 text-gray-800 dark:text-gray-200 rounded-xl transition-all duration-300 border border-gray-200 dark:border-navy-600 hover:border-gray-300 dark:hover:border-navy-600 shadow-sm"
+                className="group flex items-center justify-between w-full p-4 phone:p-3 bg-white dark:bg-navy-700 hover:bg-gray-50 dark:hover:bg-navy-600 text-gray-800 dark:text-gray-200 rounded-xl transition-all duration-300 border border-gray-200 dark:border-navy-600 hover:border-gray-300 dark:hover:border-navy-600 shadow-sm"
               >
                 <div className="flex items-center gap-3">
                   <Settings className="w-6 h-6 text-gray-400 dark:text-gray-500" />
@@ -698,7 +702,7 @@ export default function MainMenu() {
                 onClick={() => {
                   void handleExitApp();
                 }}
-                className="group flex items-center justify-between w-full p-4 bg-white dark:bg-navy-700 hover:bg-red-50 dark:hover:bg-red-500/10 text-gray-800 dark:text-gray-200 rounded-xl transition-all duration-300 border border-gray-200 dark:border-navy-600 hover:border-red-200 dark:hover:border-red-500/30 shadow-sm"
+                className="group flex items-center justify-between w-full p-4 phone:p-3 bg-white dark:bg-navy-700 hover:bg-red-50 dark:hover:bg-red-500/10 text-gray-800 dark:text-gray-200 rounded-xl transition-all duration-300 border border-gray-200 dark:border-navy-600 hover:border-red-200 dark:hover:border-red-500/30 shadow-sm"
               >
                 <div className="flex items-center gap-3">
                   <Power className="w-6 h-6 text-red-500 dark:text-red-400" />
