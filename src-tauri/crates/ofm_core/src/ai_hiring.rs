@@ -273,22 +273,31 @@ fn played_before_he_took_charge(date: &str, since: &str) -> bool {
 /// `form` records, so the count and the form cover the same matches. `turn::post_match` writes
 /// form for league fixtures only, and only for a match the engine played, which keeps a report. A
 /// fixture settled by scoreline alone (a dormant league, a stranded fixture repaired) has no report
-/// and writes no form; nor does a cup tie. Counting either would pull one of the predecessor's
+/// and writes no form, except in a dormant league, which writes form without a report; nor does a cup tie. Counting either would pull one of the predecessor's
 /// results into the new manager's window.
 fn finished_match_dates(game: &Game) -> HashMap<&str, Vec<&str>> {
     let mut dates: HashMap<&str, Vec<&str>> = HashMap::new();
     for fixture in game
         .competitions
         .iter()
-        .flat_map(|competition| &competition.fixtures)
-        .filter(|fixture| {
+        .flat_map(|competition| {
+            // A dormant league settles by scoreline, so it has no reports; `turn::dormant` writes
+            // its results into the clubs' form all the same, so every one of its matches counts.
+            let dormant = !game.competition_in_active_scope(competition);
+            competition
+                .fixtures
+                .iter()
+                .map(move |fixture| (fixture, dormant))
+        })
+        .filter(|(fixture, dormant)| {
             fixture.status == FixtureStatus::Completed
                 && fixture.counts_for_league_standings()
                 && fixture
                     .result
                     .as_ref()
-                    .is_some_and(|result| result.report.is_some())
+                    .is_some_and(|result| result.report.is_some() || *dormant)
         })
+        .map(|(fixture, _)| fixture)
     {
         for team_id in [fixture.home_team_id.as_str(), fixture.away_team_id.as_str()] {
             dates
@@ -667,6 +676,69 @@ mod tests {
             .expect("the club exists")
             .form
             .push(result.to_string());
+    }
+
+    /// The club lost a league match on `date` in a competition the player does not follow: it was
+    /// settled by scoreline alone (no report) and its form records the defeat, as
+    /// `turn::dormant` writes both.
+    fn lost_a_dormant_match(game: &mut Game, team_id: &str, date: &str) {
+        if game.competitions.is_empty() {
+            game.competitions.push(League {
+                id: "far-league".to_string(),
+                name: "Far League".to_string(),
+                season: 1,
+                ..Default::default()
+            });
+            game.active_competition_ids = vec!["the-leagues-the-player-follows".to_string()];
+        }
+        game.competitions[0].fixtures.push(Fixture {
+            id: format!("{team_id}-{date}"),
+            date: date.to_string(),
+            home_team_id: team_id.to_string(),
+            away_team_id: "elsewhere".to_string(),
+            status: FixtureStatus::Completed,
+            result: Some(MatchResult {
+                home_goals: 0,
+                away_goals: 1,
+                home_scorers: vec![],
+                away_scorers: vec![],
+                report: None,
+                home_penalties: None,
+                away_penalties: None,
+            }),
+            ..Fixture::default()
+        });
+        game.teams
+            .iter_mut()
+            .find(|team| team.id == team_id)
+            .expect("the club exists")
+            .form
+            .push("L".to_string());
+    }
+
+    /// Given an AI manager whose club, in a league the player does not follow, lost its last
+    ///      five matches since he took charge
+    /// When the board judges its managers
+    /// Then he is judged on them like any other manager: his standing falls below the 50 a
+    ///      manager starts with (#1520: he was never judged and could not be sacked)
+    #[test]
+    fn a_manager_in_a_league_the_player_does_not_follow_is_judged_on_his_results() {
+        let mut game = make_game();
+        seed_ai_managers(&mut game);
+        in_charge_since(&mut game, "team2", "2026-05-01");
+        for date in [
+            "2026-06-02",
+            "2026-06-06",
+            "2026-06-10",
+            "2026-06-14",
+            "2026-06-18",
+        ] {
+            lost_a_dormant_match(&mut game, "team2", date);
+        }
+
+        update_ai_manager_satisfaction(&mut game);
+
+        assert!(satisfaction_at(&game, "team2") < BASE_AI_MANAGER_SATISFACTION as u8);
     }
 
     fn satisfaction_at(game: &Game, team_id: &str) -> u8 {

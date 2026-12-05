@@ -121,6 +121,10 @@ pub fn hire_manager(game: &mut Game, team_id: &str, date: &str) -> Result<String
 
     // Reset satisfaction to neutral
     game.manager.satisfaction = 50;
+    // The old club's targets were set for that club's reputation and league; the new board sets
+    // its own. Progress counts the club's whole season, so the targets stay full-season ones.
+    game.board_objectives.clear();
+    crate::board_objectives::generate_objectives(game);
     game.sync_user_manager_record();
     game.vacant_team_days.remove(team_id);
     expire_outstanding_job_offers_for_team(game, team_id);
@@ -801,6 +805,33 @@ mod tests {
                 .manager_id,
             Some("mgr1".to_string())
         );
+    }
+
+    /// Given a manager whose old club set a win target no other club would ask for
+    /// When he takes a new club over
+    /// Then the board objectives are the new club's own, not the old club's carried across
+    #[test]
+    fn a_manager_taking_a_new_club_gets_that_clubs_objectives() {
+        let mut game = make_game(10, true);
+        game.board_objectives = vec![crate::game::BoardObjective {
+            id: "obj_wins".to_string(),
+            description: "boardObjectives.objective.Wins".to_string(),
+            target: 999,
+            objective_type: crate::game::ObjectiveType::Wins,
+            met: true,
+        }];
+
+        game.manager.team_id = None;
+        hire_manager(&mut game, "team2", "2026-11-01").unwrap();
+
+        let wins = game
+            .board_objectives
+            .iter()
+            .find(|objective| objective.id == "obj_wins")
+            .expect("the new club's board sets a win target");
+        assert_ne!(wins.target, 999);
+        assert!(!wins.met);
+        assert_eq!(game.board_objectives.len(), 4);
     }
 
     /// Given a vacant club that holds slots its last manager moved

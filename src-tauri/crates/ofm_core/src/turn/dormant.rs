@@ -7,6 +7,11 @@ use std::collections::HashMap;
 
 use domain::league::{FixtureStatus, League};
 
+use crate::game::Game;
+
+/// Matches a club's `form` keeps, as `post_match` does.
+const FORM_LENGTH: usize = 5;
+
 /// Resolve every fixture due `today` in the dormant `competition` with a scoreline-only model:
 /// update the fixture result and league standings, and advance any group/knockout progression —
 /// but skip the expensive per-player post-match work that the full engine path does.
@@ -44,9 +49,49 @@ pub(super) fn simulate_dormant_competition_day(
     }
 }
 
+/// Write the league results a dormant competition settled today into both clubs' `form`, as
+/// `post_match` does for a match the engine played. The board judges an AI manager on that form,
+/// so without it a manager in a league the player does not follow was never judged (#1520).
+/// Cup ties write none, as in the full path.
+pub(super) fn record_form(game: &mut Game, competition_index: usize, today: &str) {
+    let Some(competition) = game.competitions.get(competition_index) else {
+        return;
+    };
+    let results: Vec<(String, &'static str)> = competition
+        .fixtures
+        .iter()
+        .filter(|fixture| {
+            fixture.date == today
+                && fixture.status == FixtureStatus::Completed
+                && fixture.counts_for_league_standings()
+        })
+        .filter_map(|fixture| {
+            let result = fixture.result.as_ref()?;
+            let (home, away) = match result.home_goals.cmp(&result.away_goals) {
+                std::cmp::Ordering::Greater => ("W", "L"),
+                std::cmp::Ordering::Less => ("L", "W"),
+                std::cmp::Ordering::Equal => ("D", "D"),
+            };
+            Some([
+                (fixture.home_team_id.clone(), home),
+                (fixture.away_team_id.clone(), away),
+            ])
+        })
+        .flatten()
+        .collect();
+    for (team_id, letter) in results {
+        if let Some(team) = game.teams.iter_mut().find(|team| team.id == team_id) {
+            team.form.push(letter.to_string());
+            if team.form.len() > FORM_LENGTH {
+                team.form.remove(0);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::simulate_dormant_competition_day;
+    use super::{record_form, simulate_dormant_competition_day};
     use crate::clock::GameClock;
     use crate::game::Game;
     use chrono::{TimeZone, Utc};
@@ -236,6 +281,31 @@ mod tests {
                 "seed {seed}"
             );
         }
+    }
+
+    /// Given a dormant league with one fixture due today between two clubs with no form
+    /// When the day is played and its form recorded
+    /// Then each club's form holds one result: a win for the winner, a defeat for the loser, or
+    ///      a draw for both
+    #[test]
+    fn a_dormant_league_match_is_written_into_both_clubs_form() {
+        let today = "2030-08-10";
+        let mut game = make_dormant_game(today);
+        play_day(&mut game, today);
+
+        record_form(&mut game, 0, today);
+
+        let result = game.competitions[0].fixtures[0].result.clone().unwrap();
+        let (home, away) = match result.home_goals.cmp(&result.away_goals) {
+            std::cmp::Ordering::Greater => ("W", "L"),
+            std::cmp::Ordering::Less => ("L", "W"),
+            std::cmp::Ordering::Equal => ("D", "D"),
+        };
+        let form_of = |id: &str| game.teams.iter().find(|t| t.id == id).unwrap().form.clone();
+        assert_eq!(
+            (form_of("home"), form_of("away")),
+            (vec![home.to_string()], vec![away.to_string()])
+        );
     }
 
     #[test]

@@ -273,6 +273,7 @@ where
                 &strengths,
                 today,
             );
+            dormant::record_form(game, competition_index, today);
         }
     }
 
