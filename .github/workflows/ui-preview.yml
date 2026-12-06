@@ -1,0 +1,134 @@
+name: ui-preview
+
+# Shows the screens without a phone and without Tauri: the page harness (style-guide.html) is built
+# for a browser with the backend mocked, opened in a headless Chrome at the size of a phone held
+# sideways, and photographed.
+#
+#   - on a pull request that touches the interface: the pictures are in the `ui-shots` artifact of
+#     the run (download it from the run's page; open index.html inside it);
+#   - on a push to develop, or "Run workflow": the same pictures, plus the live screens, are
+#     published on the `gh-pages` branch. Turn that on once under Settings → Pages → Source:
+#     "Deploy from a branch" → `gh-pages` → `/ (root)`. The site is then at
+#     https://<owner>.github.io/<repo>/.
+#
+# The data is the harness's own example career; nothing here reads or writes a real save.
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "public/**"
+      - "index.html"
+      - "style-guide.html"
+      - "vite.config.ts"
+      - "vite.preview.config.ts"
+      - "scripts/ui-screenshots.mjs"
+      - ".github/workflows/ui-preview.yml"
+  push:
+    branches: [develop]
+    paths:
+      - "src/**"
+      - "public/**"
+      - "style-guide.html"
+      - "vite.config.ts"
+      - "vite.preview.config.ts"
+      - "scripts/ui-screenshots.mjs"
+      - ".github/workflows/ui-preview.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ui-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Writing the gh-pages branch needs this; on a pull request from a fork the token stays read-only
+    # and the publishing step below does not run.
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+
+      # The harness's career (src/dev/pageHarness/fixture.generated.ts) is built from the Rust side
+      # and is not committed; see scripts/ensure-page-fixture.mjs.
+      - name: Install Rust 1.95.0
+        uses: dtolnay/rust-toolchain@1.95.0
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ./src-tauri -> target
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Generate the page harness's career
+        run: npm run fixture:pages
+
+      - name: Build the web preview
+        env:
+          # A project site is served at /<repo>/.
+          PREVIEW_BASE: /${{ github.event.repository.name }}/
+        run: npm run preview:web
+
+      - name: Serve it
+        run: |
+          nohup npx vite preview --config vite.preview.config.ts --host 127.0.0.1 --port 4173 --strictPort > preview-server.log 2>&1 &
+          for attempt in $(seq 1 30); do
+            if curl -sf "http://127.0.0.1:4173/${{ github.event.repository.name }}/style-guide.html" > /dev/null; then
+              echo "preview is up"
+              exit 0
+            fi
+            sleep 1
+          done
+          cat preview-server.log
+          echo "the preview never came up" >&2
+          exit 1
+
+      - name: Take the pictures
+        run: node scripts/ui-screenshots.mjs "http://127.0.0.1:4173/${{ github.event.repository.name }}" ui-shots
+
+      - name: Keep the pictures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-shots
+          path: ui-shots
+          if-no-files-found: warn
+
+      - name: Publish the preview site
+        if: github.event_name != 'pull_request'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp -r ui-shots/. dist-preview/
+          touch dist-preview/.nojekyll
+          cd dist-preview
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Preview of ${GITHUB_SHA}"
+          git push -q -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" gh-pages
+          owner="${GITHUB_REPOSITORY%%/*}"
+          {
+            echo "### Preview published"
+            echo "https://${owner,,}.github.io/${GITHUB_REPOSITORY#*/}/"
+          } >> "$GITHUB_STEP_SUMMARY"

@@ -21,6 +21,8 @@
     "pretest:watch": "node scripts/ensure-page-fixture.mjs",
     "test:watch": "vitest",
     "tauri": "tauri",
+    "preview:web": "vite build --config vite.preview.config.ts",
+    "preview:shots": "node scripts/ui-screenshots.mjs",
     "mobile:android:init": "tauri android init && node scripts/android-landscape.mjs",
     "mobile:android:dev": "tauri android dev",
     "mobile:android:build": "tauri android build --apk --debug",

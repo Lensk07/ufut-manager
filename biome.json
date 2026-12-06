@@ -11,6 +11,8 @@
       "!src/App.css",
       "!src/i18n/locales",
       "!dist",
+      "!dist-preview",
+      "!ui-shots",
       "!src-tauri/target",
       "!src-tauri/gen",
       "!src-tauri/crates/**/data",
