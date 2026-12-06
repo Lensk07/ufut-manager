@@ -65,6 +65,15 @@ async function devtools(profile, chrome) {
   throw new Error("Chrome's DevTools endpoint never came up");
 }
 
+/** Stops Chrome's whole process group; one that has already gone is not an error. */
+function stopChrome(chrome) {
+  try {
+    process.kill(-chrome.pid);
+  } catch (error) {
+    if (error.code !== "ESRCH") throw error;
+  }
+}
+
 function connect(url) {
   const socket = new WebSocket(url);
   let nextId = 0;
@@ -206,11 +215,7 @@ async function main(base, outDir) {
     socket.close();
   } finally {
     if (chrome.pid !== undefined && chrome.exitCode === null) {
-      try {
-        process.kill(-chrome.pid);
-      } catch (error) {
-        if (error.code !== "ESRCH") throw error;
-      }
+      stopChrome(chrome);
       await exited;
     }
     rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
