@@ -1,0 +1,1 @@
+import{x as e}from"./ui-4qPwrLIF.js";import{s as t}from"./tauri-Dw7cqwUm.js";function n(){return e.getState().gameState?.career_token??0}function r(e,r={},i=n()){return t(e,{...r,careerToken:i})}export{r as t};

@@ -1,0 +1,1 @@
+function e(e){return 1}function t(e,t){return e.filter(e=>e.scout_id===t).length}function n(n,r){return n.filter(n=>t(r,n.id)<e(n.attributes.judgingAbility))}export{t as n,e as r,n as t};

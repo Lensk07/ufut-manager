@@ -1,0 +1,1 @@
+import{s as e}from"./tauri-Dw7cqwUm.js";import{t}from"./careerInvoke-BLNg3qwj.js";async function n(t){return e(`get_staff`,{teamId:t})}async function r(e){return t(`hire_staff`,{staffId:e})}async function i(e){return t(`release_staff`,{staffId:e})}export{r as n,i as r,n as t};

@@ -1,0 +1,1 @@
+import{N as e}from"./ui-4qPwrLIF.js";function t(){let t=e(e=>e.settings.list_view),n=e(e=>e.updateSettings);return[t,e=>void n({list_view:e})]}export{t};

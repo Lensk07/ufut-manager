@@ -1,0 +1,1 @@
+import{L as e,c as t}from"./ui-4qPwrLIF.js";function n(t){return e(t,String(t))}function r(e){return t(e)||n(e)}export{r as n,n as t};

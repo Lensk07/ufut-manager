@@ -1,0 +1,1 @@
+import{n as e}from"./i18n-BofSxpLN.js";import{t}from"./react-vendor-Br1wGtH2.js";import{$ as n}from"./ui-4qPwrLIF.js";import{_ as r,v as i}from"./SquadTab.helpers-Bdcjxr6r.js";var a=t();function o({position:t,long:o=!1,kind:s,familiarity:c}){let{t:l}=e(),u=i(l,t);return(0,a.jsx)(n,{position:t,label:o?u:r(l,t),name:u,kind:s,familiarity:c})}export{o as t};
