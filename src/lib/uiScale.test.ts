@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  PHONE_MEDIA_QUERY,
-  rootFontSizeFor,
-  rootFontSizeOnPhone,
-} from "./uiScale";
+import { PHONE_MEDIA_QUERY, rootFontSizeFor, rootFontSizeOnPhone } from "./uiScale";
 
 describe("rootFontSizeOnPhone", () => {
   /**
