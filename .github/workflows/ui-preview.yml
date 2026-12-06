@@ -89,9 +89,13 @@ jobs:
         run: npm run preview:web
 
       - name: Serve it
+        env:
+          # vite.preview.config.ts imports vite.config without an extension, as tsc needs; Vite's
+          # native loader only warns about it.
+          VITE_CONFIG_NATIVE_IGNORE_WARNING: "true"
         run: |
           nohup npx vite preview --config vite.preview.config.ts --host 127.0.0.1 --port 4173 --strictPort > preview-server.log 2>&1 &
-          for attempt in $(seq 1 30); do
+          for attempt in $(seq 1 120); do
             if curl -sf "http://127.0.0.1:4173/${{ github.event.repository.name }}/style-guide.html" > /dev/null; then
               echo "preview is up"
               exit 0
